@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Zedge 28-Day Upload Tracker
 // @namespace    https://upload.zedge.net/
-// @version      2.5
-// @description  100 uploads per 28 days tracker + Zedge earnings since a fixed date (minimal UI)
+// @version      2.6
+// @description  100 uploads per 28 days tracker + Zedge earnings since a fixed date + daily $1 flower (minimal UI)
 // @match        https://upload.zedge.net/*
 // @license      MIT
 // @updateURL    https://raw.githubusercontent.com/sankhas-desk/Zedge_Tracker/main/zedge-tracker.user.js
@@ -43,6 +43,68 @@
   const dayOf = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });   // YYYY-MM-DD
   const idx = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
   const strOf = i => new Date(i * 864e5).toISOString().slice(0, 10);
+
+  /* ---------- daily $1 flower ---------- */
+  const BLOOM_AT = 1;                          // dollars earned today that trigger the flower
+  const BKEY = 'zedgeTracker_bloomDay';        // stores the last day the flower bloomed (once per day)
+
+  function bloom() {
+    if (!document.getElementById('zt-bloom-css')) {
+      const s = document.createElement('style');
+      s.id = 'zt-bloom-css';
+      s.textContent = `
+        #zt-bloom{position:fixed;width:110px;height:110px;z-index:2147483647;pointer-events:none;
+          animation:ztBloom 1s ease-out forwards;filter:drop-shadow(0 4px 10px rgba(0,0,0,.3))}
+        @keyframes ztBloom{
+          0%{transform:scale(0) rotate(-90deg);opacity:0}
+          55%{transform:scale(1) rotate(0);opacity:1}
+          80%{transform:scale(1.05) rotate(0);opacity:1}
+          100%{transform:scale(1.1) rotate(0);opacity:0}}`;
+      document.head.appendChild(s);
+    }
+    const old = document.getElementById('zt-bloom'); if (old) old.remove();
+
+    const panel = document.getElementById('zt');
+    const r = panel ? panel.getBoundingClientRect() : { left: innerWidth - 280, width: 264, top: innerHeight - 100 };
+    const petals = [0, 45, 90, 135, 180, 225, 270, 315].map(a =>
+      `<ellipse cx="50" cy="27" rx="9" ry="20" fill="#f9a8d4" stroke="#ec4899" stroke-width="1" transform="rotate(${a} 50 50)"/>`
+    ).join('');
+
+    const el = document.createElement('div');
+    el.id = 'zt-bloom';
+    el.style.left = (r.left + r.width / 2 - 55) + 'px';
+    el.style.top = Math.max(8, r.top - 115) + 'px';
+    el.innerHTML = `<svg viewBox="0 0 100 100" width="110" height="110">${petals}
+      <circle cx="50" cy="50" r="11" fill="#fcd34d" stroke="#f59e0b" stroke-width="1.5"/></svg>`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1000);
+  }
+
+  async function checkBloom(id) {
+    const today = dayOf(Date.now());
+    let last = '';
+    try { last = typeof GM_getValue === 'function' ? GM_getValue(BKEY, '') : localStorage.getItem(BKEY); } catch (e) {}
+    if (last === today) return;                       // already bloomed today
+
+    const opts = {
+      method: 'POST',
+      headers: Object.assign({}, template.headers, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        query: EARN_QUERY,
+        variables: { input: { businessId: id, start: today, end: today } },
+      }),
+    };
+    if (template.credentials) opts.credentials = template.credentials;
+    if (template.mode) opts.mode = template.mode;
+
+    const res = await _fetch.call(W, API, opts);
+    const json = await res.json();
+    const v = json && json.data && json.data.insightsTotalsAsUser && json.data.insightsTotalsAsUser.revenue.value;
+    if (typeof v === 'number' && v >= BLOOM_AT) {
+      try { typeof GM_setValue === 'function' ? GM_setValue(BKEY, today) : localStorage.setItem(BKEY, today); } catch (e) {}
+      bloom();
+    }
+  }
 
   /* =====================================================================
      EARNINGS: copy the dashboard's own request settings (memory only).
@@ -142,6 +204,7 @@
       const v = json.data && json.data.insightsTotalsAsUser && json.data.insightsTotalsAsUser.revenue.value;
       if (typeof v !== 'number') throw new Error('Unexpected reply: ' + text.slice(0, 120));
       showEarn('$' + v.toFixed(2), `since ${EARN_START}`);
+      checkBloom(id).catch(() => {});      // bloom a flower once per day when today's earnings reach $1
     } catch (e) {
       showEarn('error', String(e.message || e).slice(0, 140));
       console.error('[Zedge earnings]', e);
