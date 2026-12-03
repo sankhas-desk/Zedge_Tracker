@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Zedge 28-Day Upload Tracker
 // @namespace    https://upload.zedge.net/
-// @version      2.6
-// @description  100 uploads per 28 days tracker + Zedge earnings since a fixed date + daily $1 flower (minimal UI)
+// @version      2.7
+// @description  100 uploads per 28 days tracker + Zedge earnings since a fixed date + daily $1 flower + holiday upload suggestions (minimal UI)
 // @match        https://upload.zedge.net/*
 // @license      MIT
 // @updateURL    https://raw.githubusercontent.com/sankhas-desk/Zedge_Tracker/main/zedge-tracker.user.js
@@ -43,6 +43,49 @@
   const dayOf = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });   // YYYY-MM-DD
   const idx = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
   const strOf = i => new Date(i * 864e5).toISOString().slice(0, 10);
+
+  /* ---------- holiday upload windows (from your CSV) ---------- */
+  // s = window start, t = window end (inclusive, Sri Lanka calendar days)
+  const HOLIDAYS = [
+    { n: 'Christmas',                 e: '🎄', s: '2026-11-01', t: '2026-12-22' },
+    { n: "New Year's Day",            e: '🎆', s: '2026-12-01', t: '2026-12-31' },
+    { n: "Valentine's Day",           e: '💝', s: '2027-01-15', t: '2027-02-12' },
+    { n: "St. Patrick's Day",         e: '☘️', s: '2027-02-20', t: '2027-03-15' },
+    { n: 'Easter',                    e: '🐣', s: '2027-03-01', t: '2027-03-26' },
+    { n: "Mother's Day",              e: '🌷', s: '2027-04-15', t: '2027-05-07' },
+    { n: 'Memorial Day',              e: '🎖️', s: '2027-05-05', t: '2027-05-29' },
+    { n: 'Juneteenth',                e: '✊', s: '2027-05-25', t: '2027-06-17' },
+    { n: "Father's Day",              e: '👔', s: '2027-05-28', t: '2027-06-18' },
+    { n: 'Independence Day (4th of July)', e: '🎇', s: '2027-06-05', t: '2027-07-03' },
+    { n: 'Labor Day',                 e: '🛠️', s: '2027-08-12', t: '2027-09-04' },
+    { n: 'Halloween',                 e: '🎃', s: '2027-09-20', t: '2027-10-29' },
+    { n: 'Veterans Day',              e: '🇺🇸', s: '2027-10-20', t: '2027-11-09' },
+    { n: 'Thanksgiving',              e: '🦃', s: '2027-11-01', t: '2027-11-23' },
+    { n: 'Christmas',                 e: '🎄', s: '2027-11-15', t: '2027-12-22' },
+  ];
+  const fmtDay = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+  function holidayHtml() {
+    const today = dayOf(Date.now()), t = idx(today);
+    const active = HOLIDAYS.filter(h => today >= h.s && today <= h.t)
+      .sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));          // ending soonest first
+    let rows;
+    if (active.length) {
+      rows = active.map(h => {
+        const left = idx(h.t) - t;
+        const soon = left <= 7;
+        return `<div class="zt-hol-r"><span class="zt-hol-n">${h.e} ${h.n.replace(/ \(.*\)$/, '')}</span>
+                  <span class="zt-hol-d${soon ? ' soon' : ''}">until ${fmtDay(h.t)} · ${left === 0 ? 'last day' : left + 'd left'}</span></div>`;
+      }).join('');
+    } else {
+      const next = HOLIDAYS.filter(h => h.s > today).sort((a, b) => (a.s < b.s ? -1 : 1))[0];
+      rows = next
+        ? `<div class="zt-hol-r"><span class="zt-hol-n">${next.e} ${next.n.replace(/ \(.*\)$/, '')}</span>
+             <span class="zt-hol-d">starts ${fmtDay(next.s)} · in ${idx(next.s) - t}d</span></div>`
+        : `<div class="zt-mut">No holiday windows left in the list.</div>`;
+    }
+    return `<div class="zt-hol-t">${active.length ? 'Better to upload' : 'Better to upload · next'}</div>${rows}`;
+  }
 
   /* ---------- daily $1 flower ---------- */
   const BLOOM_AT = 1;                          // dollars earned today that trigger the flower
@@ -278,6 +321,12 @@
       #zt .zt-tog{color:var(--mut);font-size:16px;line-height:1}
       #zt .zt-bd{padding:2px 14px 14px}
       #zt .zt-mut{color:var(--mut);font-size:11.5px}
+      #zt .zt-hol{padding:2px 0 10px;margin-bottom:10px;border-bottom:1px solid var(--line)}
+      #zt .zt-hol-t{font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px}
+      #zt .zt-hol-r{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 0}
+      #zt .zt-hol-n{font-weight:600}
+      #zt .zt-hol-d{color:var(--mut);font-size:11.5px;text-align:right}
+      #zt .zt-hol-d.soon{color:var(--gold)}
       #zt .zt-earn{display:flex;align-items:baseline;justify-content:space-between;gap:8px;cursor:pointer;padding-bottom:10px}
       #zt .zt-earn-val{font-size:18px;font-weight:600;color:var(--gold)}
       #zt .zt-earn-sub{text-align:right}
@@ -314,6 +363,7 @@
     box.innerHTML = `
       <div class="zt-hd"><span class="zt-title">Zedge Tracker</span><span style="display:flex;align-items:center"><button class="zt-theme" id="zt-theme" title="Switch light / dark"></button><span class="zt-tog" id="zt-tog">–</span></span></div>
       <div class="zt-bd" id="zt-bd">
+        <div class="zt-hol" id="zt-hol"></div>
         <div class="zt-earn" id="zt-earn" title="Click to refresh earnings"></div>
         <div id="zt-info"></div>
         <div class="zt-form">
@@ -366,12 +416,15 @@
       showEarn('…', 'loading');
       updateEarn();
     });
-    let lastHtml = '', lastHist = '';
+    let lastHtml = '', lastHist = '', lastHol = '';
+    const holEl = $('zt-hol');
 
     function setToday() { const t = dayOf(Date.now()); dIn.value = t; dIn.max = t; }
     setToday();
 
     function render() {
+      const hol = holidayHtml();
+      if (hol !== lastHol) { holEl.innerHTML = hol; lastHol = hol; }
       const c = compute();
       let h;
       if (!c.started) {
