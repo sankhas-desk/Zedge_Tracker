@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zedge 28-Day Upload Tracker
 // @namespace    https://upload.zedge.net/
-// @version      2.8
+// @version      2.9
 // @description  100 uploads per 28 days tracker + Zedge earnings since a fixed date + daily $1 flower + holiday upload suggestions (minimal UI)
 // @match        https://upload.zedge.net/*
 // @license      MIT
@@ -279,28 +279,23 @@
     if (!days.length) return { started: false };
     const todayS = dayOf(Date.now()), t = idx(todayS);
     const get = i => entries[strOf(i)] || 0;
-    const s = idx(days[0]);
-    const n = t - s + 1;                       // day number of the period
+    const s = idx(days[0]);                    // first entry = start of slot 1
+    const k = Math.max(0, Math.floor((t - s) / WINDOW));   // 0 = first slot, 1 = second ...
+    const ps = s + k * WINDOW;                 // start of the current 28-day slot
+    const n = t - ps + 1;                      // day number inside the current slot
     const todayCount = get(t);
 
-    if (n <= WINDOW) {
-      const used = days.reduce((a, d) => a + entries[d], 0);
-      const left = Math.max(0, LIMIT - used);
-      const usedBefore = used - todayCount;
-      const allowance = n === WINDOW
-        ? Math.max(0, LIMIT - usedBefore)
-        : Math.max(0, Math.min(LIMIT - usedBefore, BASE * n - usedBefore));
-      return { started: true, mode: 'period', n, daysLeft: WINDOW - n, used, left, allowance, todayCount,
-               canToday: Math.max(0, Math.min(left, allowance - todayCount)),
-               rollingFrom: strOf(s + WINDOW) };
-    }
-
+    // only uploads inside the CURRENT slot count; unused ones never roll into the next slot
     let used = 0;
-    for (let i = t - WINDOW + 1; i <= t; i++) used += get(i);
+    for (let i = ps; i < ps + WINDOW; i++) used += get(i);
     const left = Math.max(0, LIMIT - used);
-    return { started: true, mode: 'rolling', n, used, left, todayCount,
-             canToday: left, allowance: Math.min(LIMIT, left + todayCount),
-             freedTomorrow: get(t - WINDOW + 1) };
+    const usedBefore = used - todayCount;
+    const allowance = n === WINDOW
+      ? Math.max(0, LIMIT - usedBefore)
+      : Math.max(0, Math.min(LIMIT - usedBefore, BASE * n - usedBefore));
+    return { started: true, slot: k + 1, n, daysLeft: WINDOW - n, used, left, allowance, todayCount,
+             canToday: Math.max(0, Math.min(left, allowance - todayCount)),
+             nextStart: strOf(ps + WINDOW) };
   }
 
   /* ---------- UI ---------- */
@@ -447,15 +442,10 @@
         const hero = `<div class="zt-hero"><span class="zt-big ${c.canToday ? '' : 'zero'}">${c.canToday}</span>
                         <span class="zt-mut">can upload today<br>allowance ${c.allowance} · done ${c.todayCount}</span></div>
                       <div class="zt-bar"><i style="width:${pct}%"></i></div>`;
-        if (c.mode === 'period') {
-          h = hero + `<div class="zt-stats"><span class="zt-mut">Used</span><b>${c.used} / ${LIMIT}</b></div>
+        h = hero + `<div class="zt-stats"><span class="zt-mut">Used</span><b>${c.used} / ${LIMIT}</b></div>
              <div class="zt-stats"><span class="zt-mut">Day</span><b>${c.n} of ${WINDOW}</b></div>
              <div class="zt-stats"><span class="zt-mut">Days left</span><b>${c.daysLeft}</b></div>
-             <div class="zt-mut" style="margin-top:6px">Unused images carry over. Rolling count starts ${c.rollingFrom}.</div>`;
-        } else {
-          h = hero + `<div class="zt-stats"><span class="zt-mut">Used (last ${WINDOW} days)</span><b>${c.used} / ${LIMIT}</b></div>
-             <div class="zt-stats"><span class="zt-mut">Freed tomorrow</span><b>+${c.freedTomorrow}</b></div>`;
-        }
+             <div class="zt-mut" style="margin-top:6px">Unused images don't roll over to the next slot. A fresh ${LIMIT} starts ${c.nextStart}.</div>`;
       }
       if (h !== lastHtml) { info.innerHTML = h; lastHtml = h; }
 
